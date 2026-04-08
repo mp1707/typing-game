@@ -114,8 +114,8 @@ local function addLetter(output, char, x, y, rotation, nodeId, branchId, effect)
     return letter
 end
 
-local function buildLine(chars, node, cursor, context, output)
-    local spacing = node.spacing or DEFAULT_SPACING
+local function buildLine(chars, node, cursor, context, output, distanceScale)
+    local spacing = (node.spacing or DEFAULT_SPACING) * distanceScale
     local angle = resolveLineAngle(node, cursor)
     local cosA = math.cos(angle)
     local sinA = math.sin(angle)
@@ -136,9 +136,9 @@ local function buildLine(chars, node, cursor, context, output)
     return letters, endCursor
 end
 
-local function buildArc(chars, node, cursor, context, output)
-    local spacing = node.spacing or DEFAULT_SPACING
-    local radius = node.radius or 220
+local function buildArc(chars, node, cursor, context, output, distanceScale)
+    local spacing = (node.spacing or DEFAULT_SPACING) * distanceScale
+    local radius = (node.radius or 220) * distanceScale
     local heading = cursor.angle or 0
     local side = resolveArcSide(node)
     local normalX = -math.sin(heading)
@@ -174,9 +174,9 @@ local function buildArc(chars, node, cursor, context, output)
     return letters, endCursor
 end
 
-local function buildSine(chars, node, cursor, context, output)
-    local spacing = node.spacing or DEFAULT_SPACING
-    local amplitude = node.amplitude or 30
+local function buildSine(chars, node, cursor, context, output, distanceScale)
+    local spacing = (node.spacing or DEFAULT_SPACING) * distanceScale
+    local amplitude = (node.amplitude or 30) * distanceScale
     local frequency = node.frequency or 0.1
     local angle = cursor.angle or 0
     if node.angle then
@@ -224,16 +224,19 @@ local function buildSine(chars, node, cursor, context, output)
     return letters, endCursor
 end
 
-local function buildSegment(chars, node, cursor, context, output)
+local function buildSegment(chars, node, cursor, context, output, distanceScale)
     if node.shape == "arc" then
-        return buildArc(chars, node, cursor, context, output)
+        return buildArc(chars, node, cursor, context, output, distanceScale)
     elseif node.shape == "sine_wave" then
-        return buildSine(chars, node, cursor, context, output)
+        return buildSine(chars, node, cursor, context, output, distanceScale)
     end
-    return buildLine(chars, node, cursor, context, output)
+    return buildLine(chars, node, cursor, context, output, distanceScale)
 end
 
-function TextParser.parse(level)
+function TextParser.parse(level, options)
+    options = options or {}
+    local distanceScale = math.max(0.01, options.distanceScale or 1)
+
     local output = {
         idCounter = 0,
         letters = {},
@@ -270,7 +273,8 @@ function TextParser.parse(level)
                     branch,
                     cloneCursor(cursor),
                     { nodeId = nodeId, branchId = key },
-                    output
+                    output,
+                    distanceScale
                 )
                 cross.branches[key] = {
                     key = key,
@@ -291,7 +295,8 @@ function TextParser.parse(level)
             node,
             cloneCursor(cursor),
             { nodeId = nodeId, branchId = nil },
-            output
+            output,
+            distanceScale
         )
         output.nodeLetters[nodeId] = letters
 

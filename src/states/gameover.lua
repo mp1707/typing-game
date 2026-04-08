@@ -1,5 +1,6 @@
 local Gamestate = require("libs.hump.gamestate")
 local FontLoader = require("src.systems.font_loader")
+local RenderScale = require("src.systems.render_scale")
 
 local GameOverState = {}
 
@@ -10,9 +11,10 @@ function GameOverState:enter(_, payload)
     self.endingText = payload.endingText or ""
     self.branch = payload.branch or "?"
 
-    self.titleFont = FontLoader.load(48)
-    self.bodyFont = FontLoader.load(22)
-    self.smallFont = FontLoader.load(18)
+    self.uiScale = RenderScale.getUIScale()
+    self.titleFont = FontLoader.load(48 * self.uiScale)
+    self.bodyFont = FontLoader.load(22 * self.uiScale)
+    self.smallFont = FontLoader.load(18 * self.uiScale)
 end
 
 function GameOverState:keypressed(key)
@@ -29,6 +31,7 @@ function GameOverState:keypressed(key)
 end
 
 function GameOverState:draw()
+    local ui = self.uiScale
     local w, h = love.graphics.getDimensions()
     love.graphics.clear(0, 0, 0, 1)
 
@@ -48,7 +51,7 @@ function GameOverState:draw()
     local y = h * 0.42
     for _, line in ipairs(wrapped) do
         love.graphics.print(line, (w - self.bodyFont:getWidth(line)) * 0.5, y)
-        y = y + self.bodyFont:getHeight() + 4
+        y = y + self.bodyFont:getHeight() + (4 * ui)
     end
 
     love.graphics.setFont(self.smallFont)

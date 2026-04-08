@@ -2,12 +2,15 @@ local Gamestate = require("libs.hump.gamestate")
 local Flux = require("libs.flux")
 local FontLoader = require("src.systems.font_loader")
 local CameraSystem = require("src.systems.camera")
+local RenderScale = require("src.systems.render_scale")
 local TextParser = require("src.systems.text_parser")
 local InputHandler = require("src.systems.input_handler")
 local Particle = require("src.entities.particle")
 local GameOverState = require("src.states.gameover")
 
 local PlayState = {}
+local STORY_LAYOUT_SCALE = 4
+local BASE_STORY_FONT_SIZE = 26
 
 local function addParticle(list, config)
     list[#list + 1] = Particle.new(config)
@@ -28,21 +31,31 @@ function PlayState:enter(_, options)
     options = options or {}
     self.levelPath = options.level or "levels.level_01"
     self.level = require(self.levelPath)
-    self.parsed = TextParser.parse(self.level)
+    self.storyLayoutScale = STORY_LAYOUT_SCALE
+    self.parsed = TextParser.parse(self.level, {
+        distanceScale = self.storyLayoutScale
+    })
 
-    self.storyFont = FontLoader.load(26)
-    self.uiFont = FontLoader.load(18)
-    self.bigUIFont = FontLoader.load(24)
+    self.uiScale = RenderScale.getUIScale()
+    self.storyFont = FontLoader.load(math.floor(BASE_STORY_FONT_SIZE * self.storyLayoutScale + 0.5))
+    self.uiFont = FontLoader.load(18 * self.uiScale)
+    self.bigUIFont = FontLoader.load(24 * self.uiScale)
 
     self.palette = {
         bg = { 0, 0, 0 },
-        untyped = { 0.2, 0.2, 0.2 },
+        untyped = { 0.16, 0.16, 0.16 },
         active = { 1, 1, 1 },
-        typed = { 0, 1, 1 },
+        typed = { 1.0, 0.75, 0.08 },
+        spark = { 1.0, 0.84, 0.3 },
         error = { 0.8627, 0.0784, 0.2353 }
     }
 
-    self.cameraSystem = CameraSystem.new(0, 0)
+    self.cameraZooms = {
+        typing = 1,
+        crossroad = 1
+    }
+
+    self.cameraSystem = CameraSystem.new(0, 0, self.cameraZooms.typing)
     self.cameraInitialized = false
     self.clock = 0
 
@@ -60,9 +73,16 @@ function PlayState:enter(_, options)
     self.tailHoldLetters = 12
     self.tailFadeLetters = 26
 
+    self.lookaheadVisibleLetters = 22
+    self.lookaheadFadeLetters = 16
+    self.crossroadVisibleLetters = 26
+    self.crossroadFadeLetters = 16
+    self.visibleLetters = {}
+
     self.particles = {}
 
     self:beginNode(self.currentNodeId)
+    self:rebuildVisibleLetters()
 end
 
 function PlayState:exitToMenu()
@@ -79,6 +99,7 @@ function PlayState:setActiveLetter(letter)
     if self.activeLetter then
         self.activeLetter:activate()
         self.cameraSystem:setTarget(self.activeLetter.x, self.activeLetter.y)
+        self.cameraSystem:setTargetRotation(self.activeLetter.rotation)
     end
 end
 
@@ -94,6 +115,68 @@ function PlayState:refreshTail()
             letter.alpha = 0
         end
     end
+end
+
+local function setVisibility(map, letter, alpha)
+    if alpha <= 0 then
+        return
+    end
+    local previous = map[letter]
+    if not previous or alpha > previous then
+        map[letter] = alpha
+    end
+end
+
+function PlayState:rebuildVisibleLetters()
+    local visible = {}
+
+    for _, letter in ipairs(self.parsed.letters) do
+        if letter.state == "shattered" then
+            setVisibility(visible, letter, letter.alpha)
+        end
+    end
+
+    for _, letter in ipairs(self.typedLetters) do
+        setVisibility(visible, letter, letter.alpha)
+    end
+
+    if self.mode == "typing_node" or self.mode == "typing_branch" then
+        local maxDistance = self.lookaheadVisibleLetters + self.lookaheadFadeLetters
+        for i = self.currentLetterIndex, #self.currentLetters do
+            local distance = i - self.currentLetterIndex
+            if distance > maxDistance then
+                break
+            end
+
+            local alpha = 1
+            if distance > self.lookaheadVisibleLetters then
+                alpha = 1 - ((distance - self.lookaheadVisibleLetters) / self.lookaheadFadeLetters)
+            end
+            setVisibility(visible, self.currentLetters[i], alpha)
+        end
+    elseif self.mode == "crossroad" then
+        local crossroad = self.parsed.crossroads[self.pendingCrossroadId]
+        if crossroad then
+            local maxDistance = self.crossroadVisibleLetters + self.crossroadFadeLetters
+            for _, key in ipairs(sortedKeys(crossroad.branches)) do
+                local branch = crossroad.branches[key]
+                for i, letter in ipairs(branch.letters) do
+                    local distance = i - 1
+                    if distance > maxDistance then
+                        break
+                    end
+
+                    local alpha = 1
+                    if distance > self.crossroadVisibleLetters then
+                        alpha = 1 - ((distance - self.crossroadVisibleLetters) / self.crossroadFadeLetters)
+                    end
+                    setVisibility(visible, letter, alpha)
+                end
+            end
+        end
+    end
+
+    self.visibleLetters = visible
 end
 
 function PlayState:beginNode(nodeId)
@@ -126,6 +209,7 @@ function PlayState:beginNode(nodeId)
     self:setActiveLetter(self.currentLetters[1])
     if self.activeLetter and not self.cameraInitialized then
         self.cameraSystem:snapTo(self.activeLetter.x, self.activeLetter.y)
+        self.cameraSystem:snapRotation(self.activeLetter.rotation)
         self.cameraInitialized = true
     end
 end
@@ -142,7 +226,8 @@ function PlayState:enterCrossroad(crossroadId)
     self.currentLetterIndex = 1
     self:setActiveLetter(nil)
     self.cameraSystem:setPaused(true)
-    Flux.to(self.cameraSystem, 0.4, { targetZoom = 1.1 }):ease("quadout")
+    self.cameraSystem:setTargetRotation(0)
+    Flux.to(self.cameraSystem, 0.4, { targetZoom = self.cameraZooms.crossroad }):ease("quadout")
 
     for _, key in ipairs(sortedKeys(crossroad.branches)) do
         local branch = crossroad.branches[key]
@@ -211,7 +296,7 @@ function PlayState:selectBranch(key)
     self.pendingCrossroadId = nil
     self.mode = "typing_branch"
     self.cameraSystem:setPaused(false)
-    Flux.to(self.cameraSystem, 0.35, { targetZoom = 1.0 }):ease("quadout")
+    Flux.to(self.cameraSystem, 0.35, { targetZoom = self.cameraZooms.typing }):ease("quadout")
 
     self.currentLetters = selected.letters
     self.currentLetterIndex = 1
@@ -253,6 +338,25 @@ function PlayState:onCorrectInput()
     letter:markTyped()
     self.typedLetters[#self.typedLetters + 1] = letter
     self:refreshTail()
+
+    local burstCount = love.math.random(10, 16)
+    for i = 1, burstCount do
+        local angle = love.math.random() * math.pi * 2
+        local speed = love.math.random(70, 220)
+        addParticle(self.particles, {
+            kind = "spark",
+            x = letter.x,
+            y = letter.y,
+            vx = math.cos(angle) * speed,
+            vy = math.sin(angle) * speed - love.math.random(20, 80),
+            color = self.palette.spark,
+            life = love.math.random(18, 35) * 0.01,
+            gravity = 220,
+            drag = 4.5,
+            size = love.math.random(6, 18) * 0.1,
+            shrink = 3.5
+        })
+    end
 
     self.currentLetterIndex = self.currentLetterIndex + 1
     local nextLetter = self.currentLetters[self.currentLetterIndex]
@@ -343,6 +447,7 @@ function PlayState:update(dt)
 
     if self.activeLetter and self.mode ~= "crossroad" then
         self.cameraSystem:setTarget(self.activeLetter.x, self.activeLetter.y)
+        self.cameraSystem:setTargetRotation(self.activeLetter.rotation)
     end
 
     self.cameraSystem:update(dt)
@@ -358,6 +463,8 @@ function PlayState:update(dt)
             table.remove(self.particles, i)
         end
     end
+
+    self:rebuildVisibleLetters()
 end
 
 function PlayState:keypressed(key, scancode, isrepeat)
@@ -370,7 +477,10 @@ end
 
 function PlayState:drawWorld()
     for _, letter in ipairs(self.parsed.letters) do
-        letter:draw(self.storyFont, self.palette, self.clock)
+        local alpha = self.visibleLetters[letter] or 0
+        if alpha > 0.01 then
+            letter:draw(self.storyFont, self.palette, self.clock, alpha)
+        end
     end
 
     for _, particle in ipairs(self.particles) do
@@ -379,20 +489,21 @@ function PlayState:drawWorld()
 end
 
 function PlayState:drawUI()
+    local ui = self.uiScale
     local w = love.graphics.getWidth()
     love.graphics.setFont(self.bigUIFont)
     love.graphics.setColor(0.7, 0.7, 0.7, 1)
-    love.graphics.print(self.level.title, 24, 18)
+    love.graphics.print(self.level.title, 24 * ui, 18 * ui)
 
     love.graphics.setFont(self.uiFont)
     love.graphics.setColor(0.35, 0.35, 0.35, 1)
     local hint = "Esc: Menu"
-    love.graphics.print(hint, w - self.uiFont:getWidth(hint) - 24, 22)
+    love.graphics.print(hint, w - self.uiFont:getWidth(hint) - (24 * ui), 22 * ui)
 
     if self.mode == "crossroad" then
         love.graphics.setColor(1, 1, 1, 1)
         local text = "Crossroads: choose branch with A or B"
-        love.graphics.print(text, (w - self.uiFont:getWidth(text)) * 0.5, 22)
+        love.graphics.print(text, (w - self.uiFont:getWidth(text)) * 0.5, 22 * ui)
     end
 end
 

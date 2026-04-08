@@ -1,12 +1,14 @@
 local Gamestate = require("libs.hump.gamestate")
 local FontLoader = require("src.systems.font_loader")
+local RenderScale = require("src.systems.render_scale")
 local PlayState = require("src.states.play")
 
 local MenuState = {}
 
 function MenuState:enter()
-    self.titleFont = FontLoader.load(54)
-    self.bodyFont = FontLoader.load(22)
+    self.uiScale = RenderScale.getUIScale()
+    self.titleFont = FontLoader.load(54 * self.uiScale)
+    self.bodyFont = FontLoader.load(22 * self.uiScale)
     self.blinkClock = 0
 end
 
@@ -26,6 +28,7 @@ function MenuState:keypressed(key)
 end
 
 function MenuState:draw()
+    local ui = self.uiScale
     local w, h = love.graphics.getDimensions()
     love.graphics.clear(0, 0, 0, 1)
 
@@ -37,7 +40,7 @@ function MenuState:draw()
     love.graphics.setFont(self.bodyFont)
     love.graphics.setColor(0.7, 0.7, 0.7, 1)
     local subtitle = "Experimental Narrative Typing Prototype"
-    love.graphics.print(subtitle, (w - self.bodyFont:getWidth(subtitle)) * 0.5, h * 0.25 + 80)
+    love.graphics.print(subtitle, (w - self.bodyFont:getWidth(subtitle)) * 0.5, h * 0.25 + (80 * ui))
 
     local blink = 0.4 + 0.6 * (0.5 + 0.5 * math.sin(self.blinkClock * 3))
     love.graphics.setColor(0.0, 1.0, 1.0, blink)
